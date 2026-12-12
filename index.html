@@ -664,6 +664,14 @@
         </label>
       </div>
 
+      <div class="row" id="cutBgRemoveRow" style="display:none;">
+        <span class="row-label">배경 자동 제거 (스티커 모양대로)</span>
+        <label class="switch">
+          <input type="checkbox" id="cutBgRemoveToggle" checked />
+          <span class="slider"></span>
+        </label>
+      </div>
+
       <div class="row">
         <span class="count-text" id="countText">0개 영역 선택됨</span>
       </div>
@@ -716,6 +724,8 @@
     const tolSlider = document.getElementById('tolSlider');
     const selectAllRow = document.getElementById('selectAllRow');
     const selectAllToggle = document.getElementById('selectAllToggle');
+    const cutBgRemoveRow = document.getElementById('cutBgRemoveRow');
+    const cutBgRemoveToggle = document.getElementById('cutBgRemoveToggle');
     const countText = document.getElementById('countText');
     const splitSaveToggle = document.getElementById('splitSaveToggle');
     const sheetBackdrop = document.getElementById('sheetBackdrop');
@@ -951,8 +961,9 @@
       toolSeg.querySelectorAll('.seg-btn').forEach(b => {
         b.classList.toggle('active', b.dataset.tool === tool);
       });
-      tolRow.style.display = tool === 'auto' ? 'flex' : 'none';
+      tolRow.style.display = 'flex';
       selectAllRow.style.display = tool === 'auto' ? 'flex' : 'none';
+      cutBgRemoveRow.style.display = tool === 'auto' ? 'none' : 'flex';
       cropRect = null;
       lassoPoints = [];
       drawStage();
@@ -966,7 +977,7 @@
     });
 
     tolSlider.addEventListener('change', () => {
-      if (srcImage && currentTool === 'auto') detectRegions();
+      if (srcImage) detectRegions();
     });
 
     selectAllToggle.addEventListener('change', () => {
@@ -1414,6 +1425,71 @@
       }
     });
 
+    function buildSmartCut(boxX, boxY, boxW, boxH, polyPts) {
+      const x0 = Math.max(0, Math.floor(boxX));
+      const y0 = Math.max(0, Math.floor(boxY));
+      const x1 = Math.min(workW, Math.ceil(boxX + boxW));
+      const y1 = Math.min(workH, Math.ceil(boxY + boxH));
+      const bw = Math.max(1, x1 - x0);
+      const bh = Math.max(1, y1 - y0);
+
+      // 1. 선택 영역(사각형 또는 올가미) 안쪽 이미지 추출
+      const tmp = document.createElement('canvas');
+      tmp.width = bw;
+      tmp.height = bh;
+      const tctx = tmp.getContext('2d');
+      if (polyPts && polyPts.length > 2) {
+        tctx.beginPath();
+        tctx.moveTo(polyPts[0].x - x0, polyPts[0].y - y0);
+        for (let i = 1; i < polyPts.length; i++) {
+          tctx.lineTo(polyPts[i].x - x0, polyPts[i].y - y0);
+        }
+        tctx.closePath();
+        tctx.clip();
+      }
+      tctx.drawImage(workCanvas, x0, y0, bw, bh, 0, 0, bw, bh);
+
+      if (!cutBgRemoveToggle.checked || !maskData) {
+        return { x: x0, y: y0, w: bw, h: bh, canvas: tmp };
+      }
+
+      // 2. maskData를 적용해 배경 제거 + 스티커 알맹이 딱 맞게 tight bounding box 계산
+      const imgData = tctx.getImageData(0, 0, bw, bh);
+      const d = imgData.data;
+      let minX = bw, minY = bh, maxX = -1, maxY = -1;
+
+      for (let py = 0; py < bh; py++) {
+        for (let px = 0; px < bw; px++) {
+          const di = (py * bw + px) * 4;
+          if (d[di + 3] < 20) continue;
+          const sp = (y0 + py) * workW + (x0 + px);
+          if (!maskData[sp]) {
+            d[di + 3] = 0;
+          } else {
+            if (px < minX) minX = px;
+            if (px > maxX) maxX = px;
+            if (py < minY) minY = py;
+            if (py > maxY) maxY = py;
+          }
+        }
+      }
+
+      if (maxX < minX || maxY < minY) {
+        return null;
+      }
+
+      tctx.putImageData(imgData, 0, 0);
+
+      const tw = maxX - minX + 1;
+      const th = maxY - minY + 1;
+      const tight = document.createElement('canvas');
+      tight.width = tw;
+      tight.height = th;
+      tight.getContext('2d').drawImage(tmp, minX, minY, tw, th, 0, 0, tw, th);
+
+      return { x: x0 + minX, y: y0 + minY, w: tw, h: th, canvas: tight };
+    }
+
     stageCanvas.addEventListener('pointerup', (e) => {
       endPointer(e);
       if (autoSwiping) {
@@ -1430,20 +1506,16 @@
 
       if (currentTool === 'crop' && cropRect && cropRect.w > 12 && cropRect.h > 12) {
         pushUndo();
-        const c = document.createElement('canvas');
-        c.width = Math.round(cropRect.w);
-        c.height = Math.round(cropRect.h);
-        c.getContext('2d').drawImage(
-          workCanvas,
-          cropRect.x, cropRect.y, cropRect.w, cropRect.h,
-          0, 0, c.width, c.height
-        );
-        customCuts.push({
-          x: cropRect.x, y: cropRect.y, w: cropRect.w, h: cropRect.h,
-          canvas: c
-        });
+        const cut = buildSmartCut(cropRect.x, cropRect.y, cropRect.w, cropRect.h, null);
+        if (cut) {
+          customCuts.push(cut);
+          showToast(cutBgRemoveToggle.checked ? '배경 빼고 스티커만 따졌어요!' : '자르기 영역이 추가됐어요');
+        } else {
+          undoStack.pop();
+          undoBtn.disabled = undoStack.length === 0;
+          showToast('선택한 안에 스티커가 없어요');
+        }
         cropRect = null;
-        showToast('자르기 영역이 추가됐어요');
       } else if (currentTool === 'lasso' && lassoPoints.length > 5) {
         pushUndo();
         let minX = workW, minY = workH, maxX = 0, maxY = 0;
@@ -1456,20 +1528,15 @@
         const w = Math.max(1, Math.round(maxX - minX));
         const h = Math.max(1, Math.round(maxY - minY));
         if (w > 10 && h > 10) {
-          const c = document.createElement('canvas');
-          c.width = w;
-          c.height = h;
-          const cctx = c.getContext('2d');
-          cctx.beginPath();
-          cctx.moveTo(lassoPoints[0].x - minX, lassoPoints[0].y - minY);
-          for (let i = 1; i < lassoPoints.length; i++) {
-            cctx.lineTo(lassoPoints[i].x - minX, lassoPoints[i].y - minY);
+          const cut = buildSmartCut(minX, minY, w, h, lassoPoints);
+          if (cut) {
+            customCuts.push(cut);
+            showToast(cutBgRemoveToggle.checked ? '배경 빼고 스티커 모양대로 따졌어요!' : '올가미 영역이 추가됐어요');
+          } else {
+            undoStack.pop();
+            undoBtn.disabled = undoStack.length === 0;
+            showToast('올가미 안에 스티커가 없어요');
           }
-          cctx.closePath();
-          cctx.clip();
-          cctx.drawImage(workCanvas, minX, minY, w, h, 0, 0, w, h);
-          customCuts.push({ x: minX, y: minY, w, h, canvas: c });
-          showToast('올가미 영역이 추가됐어요');
         }
         lassoPoints = [];
       }
