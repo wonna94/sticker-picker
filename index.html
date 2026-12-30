@@ -1787,34 +1787,43 @@
     copyAllBtn.addEventListener('click', async () => {
       const list = window.__currentSheetStickers || [];
       if (!list.length) return;
-      try {
-        if (navigator.clipboard && window.ClipboardItem) {
-          if (list.length === 1) {
+      if (navigator.clipboard && window.ClipboardItem) {
+        if (list.length === 1) {
+          try {
             await navigator.clipboard.write([new ClipboardItem({ 'image/png': list[0].blob })]);
-            showToast('스티커 1개 복사했어요!');
+            showToast('스티커 1개 PNG로 복사했어요!');
             return;
-          }
-          const htmlStr = list.map(it => `<img src="${it.dataUrl}" alt="${it.name}">`).join('');
-          const itemPayload = {
-            'text/html': new Blob([htmlStr], { type: 'text/html' }),
-            'image/png': list[0].blob,
-          };
-          await navigator.clipboard.write([new ClipboardItem(itemPayload)]);
-          showToast(`스티커 ${list.length}개 모두 복사했어요!`);
-          return;
-        }
-      } catch (err) {
-        // 일부 브라우저에서 text/html+image/png 동시 쓰기 거부 시 text/html 단독 재시도
-        try {
-          if (list.length > 1 && navigator.clipboard && window.ClipboardItem) {
+          } catch (_) {}
+        } else {
+          // 1순위: 다중 image/png ClipboardItem 배열 시도 (지원하는 환경 전용)
+          try {
+            const multiPngItems = list.map(it => new ClipboardItem({ 'image/png': it.blob }));
+            await navigator.clipboard.write(multiPngItems);
+            showToast(`스티커 ${list.length}개 PNG로 모두 복사했어요!`);
+            return;
+          } catch (_) {}
+          // 2순위: text/html(data:image/png) + 대표 image/png 동시 쓰기
+          try {
             const htmlStr = list.map(it => `<img src="${it.dataUrl}" alt="${it.name}">`).join('');
-            await navigator.clipboard.write([new ClipboardItem({ 'text/html': new Blob([htmlStr], { type: 'text/html' }) })]);
-            showToast(`스티커 ${list.length}개 모두 복사했어요!`);
+            await navigator.clipboard.write([new ClipboardItem({
+              'text/html': new Blob([htmlStr], { type: 'text/html' }),
+              'image/png': list[0].blob,
+            })]);
+            showToast(`${list.length}개 복사 완료! (브라우저 제약으로 HTML 이미지 묶음)`);
             return;
-          }
-        } catch (_) {}
+          } catch (_) {}
+          // 3순위: text/html 단독
+          try {
+            const htmlStr = list.map(it => `<img src="${it.dataUrl}" alt="${it.name}">`).join('');
+            await navigator.clipboard.write([new ClipboardItem({
+              'text/html': new Blob([htmlStr], { type: 'text/html' }),
+            })]);
+            showToast(`${list.length}개 복사 완료! (스티커북·메모장 붙여넣기 가능)`);
+            return;
+          } catch (_) {}
+        }
       }
-      // 최종 fallback: 시스템 공유 시트
+      // 최종 fallback: 시스템 공유 시트 (실제 PNG 파일 여러 장 저장/전달)
       try {
         const files = list.map(it => new File([it.blob], it.name, { type: 'image/png' }));
         if (navigator.canShare && navigator.canShare({ files })) {
@@ -1822,7 +1831,7 @@
           return;
         }
       } catch (_) {}
-      showToast('이 브라우저에선 여러 장 복사가 지원되지 않아요. 아래 ZIP 저장을 이용해 주세요!');
+      showToast('이 브라우저에선 여러 장 PNG 복사가 안 돼요. 아래 ZIP 저장을 써 주세요!');
     });
 
     closeSheetBtn.addEventListener('click', () => sheetBackdrop.classList.remove('open'));
