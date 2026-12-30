@@ -698,11 +698,14 @@
   <div class="sheet-backdrop" id="sheetBackdrop">
     <div class="sheet">
       <div class="sheet-head">
-        <div>
+        <div style="min-width:0; flex:1;">
           <div class="sheet-title" id="sheetTitle">스티커 저장</div>
           <div class="sheet-sub" id="sheetSub">각 스티커를 탭해 저장하거나 한 번에 받으세요</div>
         </div>
-        <button class="circle-btn" id="closeSheetBtn">✕</button>
+        <div style="display:flex; align-items:center; gap:6px; flex-shrink:0;">
+          <button type="button" id="copyAllBtn" style="height:34px; padding:0 11px; border-radius:999px; border:1px solid #ffd1bd; background:#fff1ea; color:#c2410c; font-size:12.5px; font-weight:700; cursor:pointer; white-space:nowrap;">모두 복사</button>
+          <button class="circle-btn" id="closeSheetBtn">✕</button>
+        </div>
       </div>
       <div id="sheetBody"></div>
       <div class="sheet-actions" id="sheetActions"></div>
@@ -1712,6 +1715,7 @@
 
       sheetBody.innerHTML = '';
       sheetActions.innerHTML = '';
+      window.__currentSheetStickers = [];
 
       if (split) {
         sheetTitle.textContent = `스티커 ${items.length}개 완성!`;
@@ -1725,6 +1729,7 @@
           const c = items[i].cutCanvas || items[i].canvas;
           const { url, u8 } = await canvasToUint8(c);
           const name = `sticker_${String(i + 1).padStart(2, '0')}.png`;
+          window.__currentSheetStickers.push({ blob: new Blob([u8], { type: 'image/png' }), dataUrl: c.toDataURL('image/png'), name });
           zipFiles.push({ name, data: u8 });
 
           const a = document.createElement('a');
@@ -1760,7 +1765,8 @@
           for (const c of items) mctx.drawImage(c.canvas, c.x, c.y);
         }
 
-        const { url } = await canvasToUint8(merged);
+        const { url, u8 } = await canvasToUint8(merged);
+        window.__currentSheetStickers.push({ blob: new Blob([u8], { type: 'image/png' }), dataUrl: merged.toDataURL('image/png'), name: 'stickers_merged.png' });
         const wrap = document.createElement('div');
         wrap.className = 'single-preview';
         wrap.innerHTML = `<img src="${url}" alt="스티커 합본" />`;
@@ -1775,6 +1781,48 @@
       }
 
       sheetBackdrop.classList.add('open');
+    });
+
+    const copyAllBtn = document.getElementById('copyAllBtn');
+    copyAllBtn.addEventListener('click', async () => {
+      const list = window.__currentSheetStickers || [];
+      if (!list.length) return;
+      try {
+        if (navigator.clipboard && window.ClipboardItem) {
+          if (list.length === 1) {
+            await navigator.clipboard.write([new ClipboardItem({ 'image/png': list[0].blob })]);
+            showToast('스티커 1개 복사했어요!');
+            return;
+          }
+          const htmlStr = list.map(it => `<img src="${it.dataUrl}" alt="${it.name}">`).join('');
+          const itemPayload = {
+            'text/html': new Blob([htmlStr], { type: 'text/html' }),
+            'image/png': list[0].blob,
+          };
+          await navigator.clipboard.write([new ClipboardItem(itemPayload)]);
+          showToast(`스티커 ${list.length}개 모두 복사했어요!`);
+          return;
+        }
+      } catch (err) {
+        // 일부 브라우저에서 text/html+image/png 동시 쓰기 거부 시 text/html 단독 재시도
+        try {
+          if (list.length > 1 && navigator.clipboard && window.ClipboardItem) {
+            const htmlStr = list.map(it => `<img src="${it.dataUrl}" alt="${it.name}">`).join('');
+            await navigator.clipboard.write([new ClipboardItem({ 'text/html': new Blob([htmlStr], { type: 'text/html' }) })]);
+            showToast(`스티커 ${list.length}개 모두 복사했어요!`);
+            return;
+          }
+        } catch (_) {}
+      }
+      // 최종 fallback: 시스템 공유 시트
+      try {
+        const files = list.map(it => new File([it.blob], it.name, { type: 'image/png' }));
+        if (navigator.canShare && navigator.canShare({ files })) {
+          await navigator.share({ files });
+          return;
+        }
+      } catch (_) {}
+      showToast('이 브라우저에선 여러 장 복사가 지원되지 않아요. 아래 ZIP 저장을 이용해 주세요!');
     });
 
     closeSheetBtn.addEventListener('click', () => sheetBackdrop.classList.remove('open'));
