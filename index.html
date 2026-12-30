@@ -629,7 +629,10 @@
         <div class="empty-icon">✂️</div>
         <h2>스티커 이미지 불러오기</h2>
         <p>스티커 모음이나 그림을 올리면<br>부분 스티커를 자동으로 따서 나눠줘요</p>
-        <button class="pick-btn" type="button">사진 선택하기</button>
+        <div style="display:flex; flex-direction:column; gap:8px; width:100%; max-width:220px; margin:0 auto;">
+          <button class="pick-btn" id="pickPhotoBtn" type="button" style="width:100%;">사진 선택하기</button>
+          <button class="pick-btn" id="pasteBtn" type="button" style="width:100%; background:#f0edff; color:#3d2b85; border:1px solid #d9d0ff;">📋 붙여넣기</button>
+        </div>
       </div>
 
       <div class="canvas-box" id="canvasBox">
@@ -800,7 +803,80 @@
       toastTimer = setTimeout(() => toastEl.classList.remove('show'), 2000);
     }
 
-    emptyPicker.addEventListener('click', () => fileInput.click());
+    const pickPhotoBtn = document.getElementById('pickPhotoBtn');
+    const pasteBtn = document.getElementById('pasteBtn');
+
+    pickPhotoBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      fileInput.click();
+    });
+
+    async function loadBlobFromDataUrl(dataUrl) {
+      const res = await fetch(dataUrl);
+      return await res.blob();
+    }
+
+    pasteBtn.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      if (!navigator.clipboard || !navigator.clipboard.read) {
+        showToast('이 브라우저에선 Ctrl+V(또는 길게 눌러 붙여넣기)를 써 주세요');
+        return;
+      }
+      try {
+        const items = await navigator.clipboard.read();
+        for (const item of items) {
+          const imgType = item.types.find(t => t.startsWith('image/'));
+          if (imgType) {
+            const blob = await item.getType(imgType);
+            loadFileObj(blob);
+            showToast('클립보드 이미지를 불러왔어요!');
+            return;
+          }
+        }
+        // HTML 안의 data:image 추출 (메모장/사파리 등)
+        for (const item of items) {
+          if (item.types.includes('text/html')) {
+            const htmlText = await (await item.getType('text/html')).text();
+            const m = htmlText.match(/src=["'](data:image\/[^"']+)["']/i);
+            if (m) {
+              const blob = await loadBlobFromDataUrl(m[1]);
+              loadFileObj(blob);
+              showToast('클립보드 이미지를 불러왔어요!');
+              return;
+            }
+          }
+        }
+        showToast('클립보드에 복사된 이미지가 없어요');
+      } catch (err) {
+        showToast('붙여넣기 권한이 거부됐어요. Ctrl+V로 시도해 보세요');
+      }
+    });
+
+    document.addEventListener('paste', async (e) => {
+      const cd = e.clipboardData;
+      if (!cd) return;
+      for (const item of cd.items) {
+        if (item.type && item.type.startsWith('image/')) {
+          const file = item.getAsFile();
+          if (file) {
+            e.preventDefault();
+            loadFileObj(file);
+            showToast('클립보드 이미지를 불러왔어요!');
+            return;
+          }
+        }
+      }
+      const htmlText = cd.getData('text/html');
+      if (htmlText) {
+        const m = htmlText.match(/src=["'](data:image\/[^"']+)["']/i);
+        if (m) {
+          e.preventDefault();
+          const blob = await loadBlobFromDataUrl(m[1]);
+          loadFileObj(blob);
+          showToast('클립보드 이미지를 불러왔어요!');
+        }
+      }
+    });
     resetBtn.addEventListener('click', () => {
       if (!srcImage) {
         fileInput.click();
