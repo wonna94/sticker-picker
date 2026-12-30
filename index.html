@@ -629,6 +629,7 @@
         <div style="display:flex; flex-direction:column; gap:8px; width:100%; max-width:220px; margin:0 auto;">
           <button class="pick-btn" id="pickPhotoBtn" type="button" style="width:100%;">사진 선택하기</button>
           <button class="pick-btn" id="pasteBtn" type="button" style="width:100%; background:#fff1ea; color:#c2410c; border:1px solid #ffd1bd;">📋 붙여넣기</button>
+          <div id="pasteZone" contenteditable="true" style="width:100%; box-sizing:border-box; min-height:38px; padding:8px 10px; border-radius:12px; border:1.5px dashed #ffd1bd; background:#fffaf7; color:#9a5b3e; font-size:11.5px; line-height:1.35; text-align:center; outline:none; -webkit-user-select:text; user-select:text;">안 될 땐 여기를 꾹 눌러 붙여넣기</div>
         </div>
       </div>
 
@@ -805,78 +806,146 @@
 
     const pickPhotoBtn = document.getElementById('pickPhotoBtn');
     const pasteBtn = document.getElementById('pasteBtn');
+    const pasteZone = document.getElementById('pasteZone');
+    const PASTE_ZONE_TEXT = '안 될 땐 여기를 꾹 눌러 붙여넣기';
 
     pickPhotoBtn.addEventListener('click', (e) => {
       e.stopPropagation();
       fileInput.click();
     });
 
-    async function loadBlobFromDataUrl(dataUrl) {
-      const res = await fetch(dataUrl);
+    async function loadBlobFromUrl(url) {
+      const res = await fetch(url);
       return await res.blob();
+    }
+
+    function isLikelyImageType(t) {
+      if (!t) return false;
+      const low = t.toLowerCase();
+      return low.startsWith('image/') || low.includes('heic') || low.includes('heif') || low.includes('tiff') || low.includes('png') || low.includes('jpeg');
+    }
+
+    function focusPasteFallback() {
+      if (!pasteZone) return;
+      pasteZone.focus({ preventScroll: false });
+      try {
+        const r = document.createRange();
+        r.selectNodeContents(pasteZone);
+        const s = window.getSelection();
+        s.removeAllRanges();
+        s.addRange(r);
+      } catch (_) {}
+    }
+
+    function resetPasteZone() {
+      if (pasteZone) pasteZone.textContent = PASTE_ZONE_TEXT;
     }
 
     pasteBtn.addEventListener('click', async (e) => {
       e.stopPropagation();
       if (!navigator.clipboard || !navigator.clipboard.read) {
-        showToast('이 브라우저에선 Ctrl+V(또는 길게 눌러 붙여넣기)를 써 주세요');
+        focusPasteFallback();
+        showToast('아래 칸을 꾹 눌러 붙여넣기(또는 ⌘V) 해줘!');
         return;
       }
       try {
         const items = await navigator.clipboard.read();
         for (const item of items) {
-          const imgType = item.types.find(t => t.startsWith('image/'));
-          if (imgType) {
-            const blob = await item.getType(imgType);
+          const types = item.types || [];
+          const imgTypes = types.filter(isLikelyImageType);
+          if (imgTypes.length) {
+            const pick = imgTypes.find(t => t === 'image/png') || imgTypes.find(t => t === 'image/jpeg') || imgTypes[0];
+            const blob = await item.getType(pick);
             loadFileObj(blob);
             showToast('클립보드 이미지를 불러왔어요!');
             return;
           }
-        }
-        // HTML 안의 data:image 추출 (메모장/사파리 등)
-        for (const item of items) {
-          if (item.types.includes('text/html')) {
+          if (types.includes('text/html')) {
             const htmlText = await (await item.getType('text/html')).text();
-            const m = htmlText.match(/src=["'](data:image\/[^"']+)["']/i);
+            const m = htmlText.match(/src=["']((?:data:image\/|blob:)[^"']+)["']/i);
             if (m) {
-              const blob = await loadBlobFromDataUrl(m[1]);
+              const blob = await loadBlobFromUrl(m[1]);
               loadFileObj(blob);
               showToast('클립보드 이미지를 불러왔어요!');
               return;
             }
           }
         }
-        showToast('클립보드에 복사된 이미지가 없어요');
+        focusPasteFallback();
+        showToast('아이폰 공용 클립보드 사진은 아래 칸을 꾹 눌러 붙여넣기(또는 ⌘V) 해줘!');
       } catch (err) {
-        showToast('붙여넣기 권한이 거부됐어요. Ctrl+V로 시도해 보세요');
+        focusPasteFallback();
+        showToast('아래 칸을 꾹 눌러 붙여넣기(또는 ⌘V) 해줘!');
       }
     });
 
-    document.addEventListener('paste', async (e) => {
+    async function handlePasteEvent(e, fromZone) {
       const cd = e.clipboardData;
-      if (!cd) return;
-      for (const item of cd.items) {
-        if (item.type && item.type.startsWith('image/')) {
+      // 1) clipboardData.files 먼저 확인 (iPadOS Handoff에서 type이 비어 있을 수 있음)
+      const files = Array.from(cd?.files || []);
+      for (const f of files) {
+        if (!f.type || isLikelyImageType(f.type)) {
+          e.preventDefault();
+          resetPasteZone();
+          loadFileObj(f);
+          showToast('클립보드 이미지를 불러왔어요!');
+          return;
+        }
+      }
+      // 2) clipboardData.items 확인
+      const items = Array.from(cd?.items || []);
+      for (const item of items) {
+        if (item.kind === 'file' && (!item.type || isLikelyImageType(item.type))) {
           const file = item.getAsFile();
           if (file) {
             e.preventDefault();
+            resetPasteZone();
             loadFileObj(file);
             showToast('클립보드 이미지를 불러왔어요!');
             return;
           }
         }
       }
-      const htmlText = cd.getData('text/html');
+      // 3) text/html 내 data: / blob: 이미지 추출
+      const htmlText = cd?.getData('text/html') || '';
       if (htmlText) {
-        const m = htmlText.match(/src=["'](data:image\/[^"']+)["']/i);
+        const m = htmlText.match(/src=["']((?:data:image\/|blob:)[^"']+)["']/i);
         if (m) {
           e.preventDefault();
-          const blob = await loadBlobFromDataUrl(m[1]);
+          resetPasteZone();
+          const blob = await loadBlobFromUrl(m[1]);
           loadFileObj(blob);
           showToast('클립보드 이미지를 불러왔어요!');
+          return;
         }
       }
-    });
+      // 4) iPadOS 사파리가 contenteditable 안에 <img>로 직접 넣는 경우
+      if (fromZone && pasteZone) {
+        setTimeout(async () => {
+          const img = pasteZone.querySelector('img');
+          const src = img?.getAttribute('src') || '';
+          resetPasteZone();
+          if (src && (src.startsWith('data:image/') || src.startsWith('blob:'))) {
+            try {
+              const blob = await loadBlobFromUrl(src);
+              loadFileObj(blob);
+              showToast('클립보드 이미지를 불러왔어요!');
+              return;
+            } catch (_) {}
+          }
+          showToast('이미지를 읽지 못했어! 다시 한 번 복사해서 붙여넣어 줘.');
+        }, 180);
+      }
+    }
+
+    if (pasteZone) {
+      pasteZone.addEventListener('click', (e) => e.stopPropagation());
+      pasteZone.addEventListener('paste', (e) => {
+        e.stopPropagation();
+        handlePasteEvent(e, true);
+      });
+    }
+    document.addEventListener('paste', (e) => handlePasteEvent(e, false));
     resetBtn.addEventListener('click', () => {
       if (!srcImage) {
         fileInput.click();
