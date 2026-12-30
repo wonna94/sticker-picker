@@ -612,7 +612,12 @@
   <div class="app">
     <header class="topbar">
       <button class="circle-btn" id="resetBtn" title="새 이미지 선택">✕</button>
-      <div class="top-title">스티커 편집</div>
+      <div class="top-title" style="display:inline-flex; align-items:center; justify-content:center; gap:7px;">
+        <span>스티커 편집</span>
+        <a href="https://wonna94.github.io/sticker-book/" title="스티커북 열기" aria-label="스티커북 열기" style="display:inline-flex; align-items:center; justify-content:center; width:24px; height:24px; border-radius:7px; overflow:hidden; flex-shrink:0; box-shadow:0 1px 4px rgba(27,28,36,0.14); border:1px solid rgba(0,0,0,0.08); background:#FFFFFF;">
+          <img src="https://wonna94.github.io/sticker-book/apple-touch-icon.png?v=2" alt="스티커북" style="width:100%; height:100%; object-fit:cover; display:block;">
+        </a>
+      </div>
       <div class="top-actions">
         <button class="circle-btn" id="undoBtn" title="되돌리기" disabled>↺</button>
         <button class="circle-btn confirm" id="saveBtn" title="저장하기" disabled>✓</button>
