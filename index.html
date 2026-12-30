@@ -1832,6 +1832,33 @@
     });
 
     closeSheetBtn.addEventListener('click', () => sheetBackdrop.classList.remove('open'));
+
+    // 스티커북에서 넘어온 이미지 자동 열기 (?handoff=1, IndexedDB 공용 저장소)
+    (function checkStickerBookHandoff() {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('handoff') !== '1') return;
+      try {
+        const req = indexedDB.open('sb_sp_handoff', 1);
+        req.onupgradeneeded = () => req.result.createObjectStore('images');
+        req.onsuccess = () => {
+          const db = req.result;
+          const tx = db.transaction('images', 'readwrite');
+          const store = tx.objectStore('images');
+          const getReq = store.get('pending');
+          getReq.onsuccess = () => {
+            const blob = getReq.result;
+            if (blob) {
+              store.delete('pending');
+              loadFileObj(blob);
+              showToast('스티커북에서 이미지를 바로 불러왔어요!');
+              try { history.replaceState(null, '', window.location.pathname); } catch (_) {}
+            }
+          };
+          tx.oncomplete = () => db.close();
+          tx.onerror = () => db.close();
+        };
+      } catch (_) {}
+    })();
     sheetBackdrop.addEventListener('click', (e) => {
       if (e.target === sheetBackdrop) sheetBackdrop.classList.remove('open');
     });
